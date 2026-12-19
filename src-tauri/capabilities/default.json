@@ -1,7 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Permisos de la ventana principal: solo el núcleo de Tauri y abrir enlaces web en el navegador.",
+  "description": "Permisos de la ventana principal: controles de ventana personalizados y abrir enlaces web.",
   "windows": ["main"],
-  "permissions": ["core:default", "opener:allow-open-url"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-minimize",
+    "core:window:allow-close",
+    "core:window:allow-start-dragging",
+    "opener:allow-open-url"
+  ]
 }

@@ -1,12 +1,53 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" style="background:#0d0f10">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>PLOMO</title>
+    <style>
+      html, body, #app {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        background: #0d0f10;
+        overflow: hidden;
+      }
+      .boot-splash {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 18px;
+        background: radial-gradient(circle at 50% 45%, #171c1f 0%, #0d0f10 70%);
+      }
+      .boot-spinner {
+        width: 36px;
+        height: 36px;
+        border: 3px solid rgba(232, 165, 60, 0.2);
+        border-top-color: #e8a53c;
+        border-radius: 50%;
+        animation: boot-spin 0.8s linear infinite;
+      }
+      .boot-label {
+        color: #98a2a7;
+        font: 600 12px/1 "Segoe UI", system-ui, sans-serif;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+      }
+      @keyframes boot-spin {
+        to { transform: rotate(360deg); }
+      }
+    </style>
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <div class="boot-splash" aria-label="Cargando PLOMO">
+        <div class="boot-spinner"></div>
+        <div class="boot-label">PLOMO</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

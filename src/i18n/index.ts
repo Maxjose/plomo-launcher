@@ -4,7 +4,7 @@ export const dict = {
   es: {
     signIn: "Iniciar sesión",
     settings: "Configuración",
-    statusChecking: "Comprobando actualizaciones en cdn.playplomo.com...",
+    statusChecking: "Comprobando actualizaciones...",
     statusReady: "Todo actualizado y listo para jugar.",
     statusDownloadReady: "Listo para descargar",
     statusUpdateReady: "Actualización disponible",
@@ -57,7 +57,7 @@ export const dict = {
   en: {
     signIn: "Sign in",
     settings: "Settings",
-    statusChecking: "Checking updates on cdn.playplomo.com...",
+    statusChecking: "Checking for updates...",
     statusReady: "Up to date and ready to play.",
     statusDownloadReady: "Ready to download",
     statusUpdateReady: "Update available",

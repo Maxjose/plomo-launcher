@@ -6,6 +6,8 @@ import "@fontsource/chakra-petch/700.css";
 import "@fontsource/share-tech-mono/400.css";
 import "./styles/main.css";
 
+import { getCurrentWindow } from "@tauri-apps/api/window";
+
 import bgUrl from "./assets/background.jpg";
 import iconUrl from "./assets/icon.png";
 import logoUrl from "./assets/logo.png";
@@ -115,22 +117,21 @@ function computeStatus(state: UiState): { text: string; isError: boolean } {
       return { text: t(lang, "statusChecking"), isError: false };
     case "download": {
       const ver = p.remoteVersion ? ` v${p.remoteVersion}` : "";
-      const meta = p.minecraft && p.loader ? ` · MC ${p.minecraft} (${p.loader})` : "";
       return {
-        text: `${t(lang, "statusDownloadReady")}${ver}${meta} · ${p.pendingFiles} ${t(lang, "filesWord")} (${formatBytes(p.pendingBytes)})`,
+        text: `${t(lang, "statusDownloadReady")}${ver} · ${formatBytes(p.pendingBytes)}`,
         isError: false,
       };
     }
     case "update": {
       const ver = p.remoteVersion ? ` v${p.remoteVersion}` : "";
       return {
-        text: `${t(lang, "statusUpdateReady")}${ver} · ${p.pendingFiles} ${t(lang, "filesWord")} (${formatBytes(p.pendingBytes)})`,
+        text: `${t(lang, "statusUpdateReady")}${ver} · ${formatBytes(p.pendingBytes)}`,
         isError: false,
       };
     }
     case "ready": {
-      const meta = p.minecraft && p.loader ? `MC ${p.minecraft} · ${p.loader} · ` : "";
-      return { text: `${meta}${t(lang, "statusReady")}`, isError: false };
+      const ver = p.installedVersion ? `v${p.installedVersion} · ` : "";
+      return { text: `${ver}${t(lang, "statusReady")}`, isError: false };
     }
     case "installing": {
       if (state.downloadProgress) {
@@ -428,10 +429,10 @@ async function bootstrap(): Promise<void> {
 
     root.innerHTML = `
       <main class="shell" style="background-image: url('${bgUrl}')">
-        <header class="topbar">
-          <div class="topbar-brand">
-            <img class="topbar-icon" src="${iconUrl}" alt="PLOMO" />
-            <span class="badge ${isAlpha ? "badge--alpha" : ""}">
+        <header class="topbar" data-tauri-drag-region>
+          <div class="topbar-brand" data-tauri-drag-region>
+            <img class="topbar-icon" src="${iconUrl}" alt="PLOMO" data-tauri-drag-region />
+            <span class="badge ${isAlpha ? "badge--alpha" : ""}" data-tauri-drag-region>
               ${isAlpha ? t(lang, "channelBadgeAlpha") : t(lang, "channelBadgeRelease")}
             </span>
           </div>
@@ -442,6 +443,19 @@ async function bootstrap(): Promise<void> {
             <button class="pill-btn" data-action="open-settings" type="button">
               ${t(lang, "settings")}
             </button>
+            <div class="win-controls">
+              <button class="win-btn" data-action="win-minimize" type="button" aria-label="Minimizar">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+                  <line x1="3" y1="9" x2="13" y2="9" />
+                </svg>
+              </button>
+              <button class="win-btn win-btn--close" data-action="win-close" type="button" aria-label="Cerrar">
+                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square">
+                  <line x1="3.5" y1="3.5" x2="12.5" y2="12.5" />
+                  <line x1="12.5" y1="3.5" x2="3.5" y2="12.5" />
+                </svg>
+              </button>
+            </div>
           </div>
         </header>
 
@@ -697,6 +711,12 @@ function bindEvents(
           break;
         case "cancel-ms-login":
           void cancelMicrosoftLogin();
+          break;
+        case "win-minimize":
+          if ("__TAURI_INTERNALS__" in window) void getCurrentWindow().minimize();
+          break;
+        case "win-close":
+          if ("__TAURI_INTERNALS__" in window) void getCurrentWindow().close();
           break;
         case "primary": {
           const s = state.pack.state;
