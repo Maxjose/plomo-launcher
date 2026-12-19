@@ -58,28 +58,47 @@ struct AccountsFile {
     accounts: Vec<AccountRecord>,
 }
 
+// Store refresh and access tokens as separate UTF-8 secrets so each stays well below
+// Windows Credential Manager's 2560-byte per-entry limit.
 fn save_tokens(account_id: &str, tokens: &MicrosoftTokens) -> AppResult<()> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, account_id)
+    let refresh_entry = keyring::Entry::new(KEYRING_SERVICE, &format!("{account_id}:refresh"))
         .map_err(|e| AppError::msg(format!("No se pudo acceder al llavero del sistema: {e}")))?;
-    let json = serde_json::to_string(tokens)?;
-    entry
-        .set_password(&json)
-        .map_err(|e| AppError::msg(format!("No se pudieron guardar los tokens en el llavero: {e}")))
+    refresh_entry
+        .set_secret(tokens.refresh_token.as_bytes())
+        .map_err(|e| AppError::msg(format!("No se pudo guardar refresh_token en el llavero: {e}")))?;
+
+    let access_entry = keyring::Entry::new(KEYRING_SERVICE, &format!("{account_id}:access"))
+        .map_err(|e| AppError::msg(format!("No se pudo acceder al llavero del sistema: {e}")))?;
+    access_entry
+        .set_secret(tokens.mc_access_token.as_bytes())
+        .map_err(|e| AppError::msg(format!("No se pudo guardar access_token en el llavero: {e}")))?;
+    Ok(())
 }
 
 fn load_tokens(account_id: &str) -> AppResult<MicrosoftTokens> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, account_id)
+    let refresh_entry = keyring::Entry::new(KEYRING_SERVICE, &format!("{account_id}:refresh"))
         .map_err(|e| AppError::msg(format!("No se pudo acceder al llavero del sistema: {e}")))?;
-    let raw = entry.get_password().map_err(|_| {
+    let refresh_bytes = refresh_entry.get_secret().map_err(|_| {
         AppError::msg("No se encontraron credenciales guardadas. Vuelve a iniciar sesión con Microsoft.")
     })?;
-    let tokens: MicrosoftTokens = serde_json::from_str(&raw)?;
-    Ok(tokens)
+    let access_entry = keyring::Entry::new(KEYRING_SERVICE, &format!("{account_id}:access"))
+        .map_err(|e| AppError::msg(format!("No se pudo acceder al llavero del sistema: {e}")))?;
+    let access_bytes = access_entry.get_secret().map_err(|_| {
+        AppError::msg("No se encontraron credenciales guardadas. Vuelve a iniciar sesión con Microsoft.")
+    })?;
+    Ok(MicrosoftTokens {
+        refresh_token: String::from_utf8(refresh_bytes)
+            .map_err(|_| AppError::msg("Token guardado corrupto. Vuelve a iniciar sesión."))?,
+        mc_access_token: String::from_utf8(access_bytes)
+            .map_err(|_| AppError::msg("Token guardado corrupto. Vuelve a iniciar sesión."))?,
+    })
 }
 
 fn delete_tokens(account_id: &str) {
-    if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, account_id) {
-        let _ = entry.delete_credential();
+    for suffix in ["refresh", "access"] {
+        if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &format!("{account_id}:{suffix}")) {
+            let _ = entry.delete_credential();
+        }
     }
 }
 
