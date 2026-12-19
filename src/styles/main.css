@@ -195,6 +195,13 @@ input:focus-visible {
   transform: translateY(-1px);
 }
 
+.account-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+  display: inline-block;
+}
+
 /* Main hero & launch dock */
 .hero {
   max-width: 500px;
@@ -337,6 +344,14 @@ input:focus-visible {
 
 .link-btn:hover {
   color: var(--fg);
+}
+
+.link-btn--danger {
+  color: #f08a7e;
+}
+
+.link-btn--danger:hover {
+  color: #ffb3a8;
 }
 
 .version-meta {

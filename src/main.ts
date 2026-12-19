@@ -54,11 +54,15 @@ interface UiState {
   launchPhase: "idle" | "preparing" | "running";
   launchProgress: LaunchProgress | null;
   msLoginBusy: boolean;
+  confirmRemoveId: string | null;
   accountError: string | null;
   notice: string | null;
   noticeIsError: boolean;
   modal: ModalKind;
 }
+
+const ICON_MICROSOFT = `<svg class="account-icon" viewBox="0 0 16 16" fill="#ffffff" aria-hidden="true"><rect x="1" y="1" width="6.5" height="6.5"/><rect x="8.5" y="1" width="6.5" height="6.5"/><rect x="1" y="8.5" width="6.5" height="6.5"/><rect x="8.5" y="8.5" width="6.5" height="6.5"/></svg>`;
+const ICON_OFFLINE = `<svg class="account-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="5.2" r="2.7"/><path d="M2.8 14c.6-2.7 2.5-4.2 5.2-4.2s4.6 1.5 5.2 4.2"/></svg>`;
 
 function formatMemory(mb: number): string {
   return `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 2)} GB (${mb} MB)`;
@@ -230,6 +234,7 @@ async function bootstrap(): Promise<void> {
     launchPhase: "idle",
     launchProgress: null,
     msLoginBusy: false,
+    confirmRemoveId: null,
     accountError: null,
     notice: null,
     noticeIsError: false,
@@ -271,16 +276,27 @@ async function bootstrap(): Promise<void> {
       state.launchPhase = "running";
       state.notice = null;
       state.noticeIsError = false;
+      if ("__TAURI_INTERNALS__" in window) {
+        void getCurrentWindow().minimize();
+      }
     } else if (ev.state === "exited") {
       state.launchPhase = "idle";
       state.launchProgress = null;
       state.notice = ev.error;
       state.noticeIsError = !!ev.error;
+      if ("__TAURI_INTERNALS__" in window) {
+        const win = getCurrentWindow();
+        void win.unminimize().then(() => win.setFocus());
+      }
     } else if (ev.state === "failed") {
       state.launchPhase = "idle";
       state.launchProgress = null;
       state.notice = ev.error;
       state.noticeIsError = true;
+      if ("__TAURI_INTERNALS__" in window) {
+        const win = getCurrentWindow();
+        void win.unminimize().then(() => win.setFocus());
+      }
     }
     render();
   });
@@ -341,6 +357,7 @@ async function bootstrap(): Promise<void> {
 
   const runRemoveAccount = async (accountId: string): Promise<void> => {
     state.accountError = null;
+    state.confirmRemoveId = null;
     state.accounts = await removeAccount(accountId);
     render();
   };
@@ -433,9 +450,9 @@ async function bootstrap(): Promise<void> {
     const activeAcc = state.accounts.accounts.find(
       (a) => a.id === state.accounts.activeAccountId,
     );
-    const accountLabel = activeAcc
-      ? `${activeAcc.username} · ${activeAcc.kind === "microsoft" ? "MS" : "OFFLINE"}`
-      : t(lang, "signIn");
+    const accountBtnContent = activeAcc
+      ? `${activeAcc.kind === "microsoft" ? ICON_MICROSOFT : ICON_OFFLINE}<span>${escapeHtml(activeAcc.username)}</span>`
+      : escapeHtml(t(lang, "signIn"));
 
     root.innerHTML = `
       <main class="shell" style="background-image: url('${bgUrl}')">
@@ -448,7 +465,7 @@ async function bootstrap(): Promise<void> {
           </div>
           <div class="topbar-actions">
             <button class="pill-btn" data-action="open-accounts" type="button">
-              ${escapeHtml(accountLabel)}
+              ${accountBtnContent}
             </button>
             <button class="pill-btn" data-action="open-settings" type="button">
               ${t(lang, "settings")}
@@ -537,6 +554,7 @@ function renderAccountsModal(state: UiState): string {
             return `
               <div class="account-row ${isActive ? "account-row--active" : ""}">
                 <div class="account-info">
+                  ${acc.kind === "microsoft" ? ICON_MICROSOFT : ICON_OFFLINE}
                   <span class="account-name">${escapeHtml(acc.username)}</span>
                   <span class="account-tag ${acc.kind === "microsoft" ? "account-tag--ms" : ""}">
                     ${acc.kind === "microsoft" ? "Microsoft" : "Offline"}
@@ -544,11 +562,16 @@ function renderAccountsModal(state: UiState): string {
                 </div>
                 <div class="account-actions">
                   ${
-                    isActive
-                      ? `<span class="account-tag account-tag--ms">${t(lang, "accountActive")}</span>`
-                      : `<button class="link-btn" type="button" data-select-account="${escapeHtml(acc.id)}">${t(lang, "accountUse")}</button>`
+                    state.confirmRemoveId === acc.id
+                      ? `<button class="link-btn link-btn--danger" type="button" data-confirm-remove="${escapeHtml(acc.id)}">${t(lang, "accountConfirmRemove")}</button>
+                         <button class="link-btn" type="button" data-action="cancel-remove">${t(lang, "cancel")}</button>`
+                      : `${
+                          isActive
+                            ? `<span class="account-tag account-tag--ms">${t(lang, "accountActive")}</span>`
+                            : `<button class="link-btn" type="button" data-select-account="${escapeHtml(acc.id)}">${t(lang, "accountUse")}</button>`
+                        }
+                        <button class="link-btn" type="button" data-remove-account="${escapeHtml(acc.id)}">${t(lang, "accountRemove")}</button>`
                   }
-                  <button class="link-btn" type="button" data-remove-account="${escapeHtml(acc.id)}">${t(lang, "accountRemove")}</button>
                 </div>
               </div>
             `;
@@ -699,6 +722,11 @@ function bindEvents(
         case "close-modal":
         case "backdrop-close":
           state.modal = "none";
+          state.confirmRemoveId = null;
+          render();
+          break;
+        case "cancel-remove":
+          state.confirmRemoveId = null;
           render();
           break;
         case "open-folder":
@@ -753,6 +781,16 @@ function bindEvents(
   root.querySelectorAll<HTMLButtonElement>("[data-remove-account]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.removeAccount;
+      if (id) {
+        state.confirmRemoveId = id;
+        render();
+      }
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-confirm-remove]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.confirmRemove;
       if (id) void runRemoveAccount(id);
     });
   });

@@ -151,7 +151,7 @@ impl LaunchController {
                 on_progress(LaunchProgress {
                     phase: "running".into(),
                     percent: 100,
-                    detail: "Minecraft en ejecución".into(),
+                    detail: "PLOMO en ejecución".into(),
                 });
                 on_state(LaunchStateEvent {
                     state: "running".into(),
