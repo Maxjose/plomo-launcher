@@ -58,6 +58,53 @@ impl LaunchController {
         self.active.load(Ordering::Relaxed)
     }
 
+    pub async fn prepare_runtime<P>(paths: &DataPaths, on_progress: P) -> AppResult<(meta::ResolvedMeta, std::path::PathBuf)>
+    where
+        P: Fn(LaunchProgress) + Send + Sync + 'static,
+    {
+        let on_progress = Arc::new(on_progress);
+        on_progress(LaunchProgress {
+            phase: "meta".into(),
+            percent: 5,
+            detail: "Cargando metadatos de Minecraft...".into(),
+        });
+        let resolved = resolve_instance_meta(paths).await?;
+
+        // Java step (5% -> 35%)
+        let cb_java = Arc::clone(&on_progress);
+        let java_exe = ensure_java(paths, resolved.java_major, move |pct, detail| {
+            let overall = 5 + ((pct as u16 * 30) / 100) as u8;
+            cb_java(LaunchProgress {
+                phase: "java".into(),
+                percent: overall,
+                detail,
+            });
+        })
+        .await?;
+
+        // Libraries (35% -> 65%) and Assets (65% -> 98%)
+        let cb_assets = Arc::clone(&on_progress);
+        ensure_libraries_and_assets(&resolved, paths, move |phase, pct, detail| {
+            let overall = match phase {
+                "libraries" => 35 + ((pct as u16 * 30) / 100) as u8,
+                _ => 65 + ((pct as u16 * 33) / 100) as u8,
+            };
+            cb_assets(LaunchProgress {
+                phase: phase.into(),
+                percent: overall,
+                detail,
+            });
+        })
+        .await?;
+
+        on_progress(LaunchProgress {
+            phase: "ready".into(),
+            percent: 100,
+            detail: "Java y Minecraft listos".into(),
+        });
+        Ok((resolved, java_exe))
+    }
+
     pub async fn prepare_and_launch<P, S>(
         &self,
         paths: DataPaths,
@@ -83,39 +130,8 @@ impl LaunchController {
         let active_guard = Arc::clone(&self.active);
 
         let prep_result: AppResult<(std::process::Child, String)> = async {
-            on_progress(LaunchProgress {
-                phase: "meta".into(),
-                percent: 5,
-                detail: "Cargando metadatos de Minecraft...".into(),
-            });
-            let resolved = resolve_instance_meta(&paths).await?;
-
-            // Java step (5% -> 35%)
-            let cb_java = Arc::clone(&on_progress);
-            let java_exe = ensure_java(&paths, resolved.java_major, move |pct, detail| {
-                let overall = 5 + ((pct as u16 * 30) / 100) as u8;
-                cb_java(LaunchProgress {
-                    phase: "java".into(),
-                    percent: overall,
-                    detail,
-                });
-            })
-            .await?;
-
-            // Libraries (35% -> 65%) and Assets (65% -> 95%)
-            let cb_assets = Arc::clone(&on_progress);
-            ensure_libraries_and_assets(&resolved, &paths, move |phase, pct, detail| {
-                let overall = match phase {
-                    "libraries" => 35 + ((pct as u16 * 30) / 100) as u8,
-                    _ => 65 + ((pct as u16 * 30) / 100) as u8,
-                };
-                cb_assets(LaunchProgress {
-                    phase: phase.into(),
-                    percent: overall,
-                    detail,
-                });
-            })
-            .await?;
+            let cb = Arc::clone(&on_progress);
+            let (resolved, java_exe) = Self::prepare_runtime(&paths, move |p| cb(p)).await?;
 
             on_progress(LaunchProgress {
                 phase: "launch".into(),

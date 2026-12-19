@@ -212,6 +212,7 @@ input:focus-visible {
 
 .status-line {
   margin: 0 0 10px;
+  max-width: 440px;
   font-size: 14px;
   color: var(--fg);
   min-height: 21px;
@@ -259,6 +260,7 @@ input:focus-visible {
 
 .progress-track {
   width: 100%;
+  max-width: 440px;
   height: 6px;
   background: rgba(255, 255, 255, 0.1);
   margin-bottom: 16px;

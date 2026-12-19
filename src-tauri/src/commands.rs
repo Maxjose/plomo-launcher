@@ -80,13 +80,23 @@ pub async fn pack_check(state: State<'_, AppState>) -> AppResult<PackSnapshot> {
 
 #[tauri::command]
 pub async fn pack_install(app: AppHandle, state: State<'_, AppState>) -> AppResult<PackSnapshot> {
-    let handle = app.clone();
-    state
+    let pack_handle = app.clone();
+    let snapshot = state
         .pack
         .install(&state.paths, move |progress| {
-            let _ = handle.emit(EVENT_PACK_PROGRESS, &progress);
+            let _ = pack_handle.emit(EVENT_PACK_PROGRESS, &progress);
         })
-        .await
+        .await?;
+
+    // Also prepare Java, libraries and Minecraft assets right after installing/updating the pack
+    // so that when the button switches to PLAY, launching the game is immediate.
+    let prep_handle = app.clone();
+    crate::minecraft::LaunchController::prepare_runtime(&state.paths, move |progress| {
+        let _ = prep_handle.emit(EVENT_LAUNCH_PROGRESS, &progress);
+    })
+    .await?;
+
+    Ok(snapshot)
 }
 
 #[tauri::command]

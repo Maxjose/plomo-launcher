@@ -83,11 +83,14 @@ function computeProgressPercent(state: UiState): number {
     return state.launchProgress.percent;
   }
   if (state.launchPhase === "running") return 100;
-  if (state.pack.state === "installing" && state.downloadProgress) {
-    const { completedBytes, totalBytes, completedFiles, totalFiles } = state.downloadProgress;
-    if (totalBytes > 0) return Math.min(100, Math.round((completedBytes * 100) / totalBytes));
-    if (totalFiles > 0) return Math.min(100, Math.round((completedFiles * 100) / totalFiles));
-    return 100;
+  if (state.pack.state === "installing") {
+    if (state.launchProgress) return state.launchProgress.percent;
+    if (state.downloadProgress) {
+      const { completedBytes, totalBytes, completedFiles, totalFiles } = state.downloadProgress;
+      if (totalBytes > 0) return Math.min(100, Math.round((completedBytes * 100) / totalBytes));
+      if (totalFiles > 0) return Math.min(100, Math.round((completedFiles * 100) / totalFiles));
+      return 100;
+    }
   }
   if (state.pack.state === "verifying" && state.verifyProgress) {
     return state.verifyProgress.percent;
@@ -134,6 +137,9 @@ function computeStatus(state: UiState): { text: string; isError: boolean } {
       return { text: `${ver}${t(lang, "statusReady")}`, isError: false };
     }
     case "installing": {
+      if (state.launchProgress) {
+        return { text: state.launchProgress.detail, isError: false };
+      }
       if (state.downloadProgress) {
         const dp = state.downloadProgress;
         const speed = dp.speedBps > 0 ? ` · ${formatBytes(dp.speedBps)}/s` : "";
@@ -355,6 +361,8 @@ async function bootstrap(): Promise<void> {
 
   const runInstall = async (): Promise<void> => {
     state.notice = null;
+    state.noticeIsError = false;
+    state.launchProgress = null;
     state.downloadProgress = {
       completedBytes: 0,
       totalBytes: state.pack.pendingBytes,
@@ -367,8 +375,10 @@ async function bootstrap(): Promise<void> {
     try {
       state.pack = await packInstall();
       state.downloadProgress = null;
+      state.launchProgress = null;
     } catch (err) {
       state.downloadProgress = null;
+      state.launchProgress = null;
       state.pack = { ...state.pack, state: "failed", error: String(err) };
     }
     render();
