@@ -20,12 +20,15 @@ import {
   type LaunchProgress,
   type PackSnapshot,
   type Settings,
+  type V1MigrationInfo,
   type VerifyProgress,
   addOfflineAccount,
   cancelMicrosoftLogin,
+  detectV1Migration,
   fetchAccounts,
   fetchAppInfo,
   fetchSettings,
+  importV1Data,
   launchGame,
   listenLaunchProgress,
   listenLaunchState,
@@ -33,11 +36,13 @@ import {
   listenVerifyProgress,
   loginMicrosoftAccount,
   openGameFolder,
+  openLogsFolder,
   packCancel,
   packCheck,
   packInstall,
   packVerify,
   persistSettings,
+  readLatestLog,
   removeAccount,
   selectAccount,
 } from "./ipc";
@@ -48,6 +53,9 @@ interface UiState {
   info: AppInfo;
   settings: Settings;
   accounts: AccountsSnapshot;
+  migration: V1MigrationInfo;
+  settingsNotice: string | null;
+  settingsError: string | null;
   pack: PackSnapshot;
   downloadProgress: DownloadProgress | null;
   verifyProgress: VerifyProgress | null;
@@ -205,15 +213,19 @@ async function bootstrap(): Promise<void> {
   const root = document.getElementById("app");
   if (!root) return;
 
-  const [info, settings, accounts] = await Promise.all([
+  const [info, settings, accounts, migration] = await Promise.all([
     fetchAppInfo(),
     fetchSettings(),
     fetchAccounts(),
+    detectV1Migration(),
   ]);
   const state: UiState = {
     info,
     settings,
     accounts,
+    migration,
+    settingsNotice: null,
+    settingsError: null,
     pack: {
       state: "checking",
       alphaChannel: settings.alphaChannel,
@@ -359,6 +371,32 @@ async function bootstrap(): Promise<void> {
     state.accountError = null;
     state.confirmRemoveId = null;
     state.accounts = await removeAccount(accountId);
+    render();
+  };
+
+  const runCopyLog = async (): Promise<void> => {
+    state.settingsNotice = null;
+    state.settingsError = null;
+    try {
+      const text = await readLatestLog();
+      await navigator.clipboard.writeText(text);
+      state.settingsNotice = t(state.settings.language, "logCopied");
+    } catch (err) {
+      state.settingsError = String(err);
+    }
+    render();
+  };
+
+  const runImportV1 = async (): Promise<void> => {
+    state.settingsNotice = null;
+    state.settingsError = null;
+    try {
+      const outcome = await importV1Data();
+      state.migration = await detectV1Migration();
+      state.settingsNotice = `${t(state.settings.language, "migrateDone")} (${outcome.copiedFiles} ${t(state.settings.language, "filesWord")}).`;
+    } catch (err) {
+      state.settingsError = String(err);
+    }
     render();
   };
 
@@ -534,6 +572,8 @@ async function bootstrap(): Promise<void> {
       runAddOffline,
       runSelectAccount,
       runRemoveAccount,
+      runCopyLog,
+      runImportV1,
       render,
     );
   };
@@ -614,11 +654,28 @@ function renderAccountsModal(state: UiState): string {
 
 function renderSettingsModal(state: UiState): string {
   const lang = state.settings.language;
-  const maxMem = Math.min(state.info.maxMemoryMb, 16384);
+  const maxMem = state.info.maxMemoryMb;
+  const totalGb = state.info.totalMemoryMb > 0 ? `${(state.info.totalMemoryMb / 1024).toFixed(0)} GB` : "";
   const canVerify =
     state.pack.state !== "installing" &&
     state.pack.state !== "verifying" &&
     state.pack.state !== "checking";
+
+  const migrationBlock = state.migration.available
+    ? `
+        <div class="field">
+          <div class="toggle-row">
+            <div>
+              <div class="field-label" style="margin-bottom:2px">${t(lang, "migrateTitle")}</div>
+              <p class="field-hint" style="margin:0">${t(lang, "migrateHint")}</p>
+            </div>
+            <button class="pill-btn" type="button" data-action="import-v1">
+              ${t(lang, "migrateButton")}
+            </button>
+          </div>
+        </div>
+      `
+    : "";
 
   return `
     <div class="backdrop" data-action="backdrop-close">
@@ -652,7 +709,7 @@ function renderSettingsModal(state: UiState): string {
             step="256"
             value="${Math.min(state.settings.memoryMb, maxMem)}"
           />
-          <p class="field-hint">${t(lang, "memoryHint")}</p>
+          <p class="field-hint">${t(lang, "memoryHint")}${totalGb ? ` (RAM: ${totalGb})` : ""}</p>
         </div>
 
         <div class="field">
@@ -683,6 +740,18 @@ function renderSettingsModal(state: UiState): string {
           </div>
         </div>
 
+        ${migrationBlock}
+
+        <div class="field">
+          <div class="field-label"><span>${t(lang, "diagnosticsLabel")}</span></div>
+          <div class="inline-actions">
+            <button class="pill-btn" type="button" data-action="open-logs">${t(lang, "openLogs")}</button>
+            <button class="pill-btn" type="button" data-action="copy-log">${t(lang, "copyLog")}</button>
+          </div>
+          ${state.settingsNotice ? `<div class="info-box">${escapeHtml(state.settingsNotice)}</div>` : ""}
+          ${state.settingsError ? `<div class="error-box">${escapeHtml(state.settingsError)}</div>` : ""}
+        </div>
+
         <div class="field" style="margin-bottom:0">
           <div class="field-label"><span>${t(lang, "dataDirLabel")}</span></div>
           <div class="mono-box">${escapeHtml(state.info.gameDir)}</div>
@@ -704,6 +773,8 @@ function bindEvents(
   runAddOffline: (username: string) => Promise<void>,
   runSelectAccount: (accountId: string) => Promise<void>,
   runRemoveAccount: (accountId: string) => Promise<void>,
+  runCopyLog: () => Promise<void>,
+  runImportV1: () => Promise<void>,
   render: () => void,
 ): void {
   root.querySelectorAll<HTMLElement>("[data-action]").forEach((el) => {
@@ -717,12 +788,16 @@ function bindEvents(
           break;
         case "open-settings":
           state.modal = "settings";
+          state.settingsNotice = null;
+          state.settingsError = null;
           render();
           break;
         case "close-modal":
         case "backdrop-close":
           state.modal = "none";
           state.confirmRemoveId = null;
+          state.settingsNotice = null;
+          state.settingsError = null;
           render();
           break;
         case "cancel-remove":
@@ -731,6 +806,15 @@ function bindEvents(
           break;
         case "open-folder":
           void openGameFolder();
+          break;
+        case "open-logs":
+          void openLogsFolder();
+          break;
+        case "copy-log":
+          void runCopyLog();
+          break;
+        case "import-v1":
+          void runImportV1();
           break;
         case "toggle-alpha":
           void updateSettings({ alphaChannel: !state.settings.alphaChannel });

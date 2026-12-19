@@ -17,8 +17,21 @@ export interface AppInfo {
   dataDir: string;
   gameDir: string;
   portable: boolean;
+  totalMemoryMb: number;
   minMemoryMb: number;
   maxMemoryMb: number;
+}
+
+export interface V1MigrationInfo {
+  available: boolean;
+  sourceDir: string | null;
+  items: string[];
+  alreadyMigrated: boolean;
+}
+
+export interface MigrationOutcome {
+  copiedFiles: number;
+  skippedFiles: number;
 }
 
 export type PackState =
@@ -130,8 +143,9 @@ export async function fetchAppInfo(): Promise<AppInfo> {
       dataDir: "./data",
       gameDir: "./data/instances/PLOMO/minecraft",
       portable: false,
+      totalMemoryMb: 16384,
       minMemoryMb: 2048,
-      maxMemoryMb: 32768,
+      maxMemoryMb: 14336,
     };
   }
   return invoke<AppInfo>("app_info");
@@ -153,6 +167,28 @@ export async function persistSettings(settings: Settings): Promise<Settings> {
 export async function openGameFolder(): Promise<void> {
   if (!isTauri()) return;
   await invoke<void>("open_game_dir");
+}
+
+export async function openLogsFolder(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke<void>("open_logs_dir");
+}
+
+export async function readLatestLog(): Promise<string> {
+  if (!isTauri()) return "";
+  return invoke<string>("read_latest_log");
+}
+
+export async function detectV1Migration(): Promise<V1MigrationInfo> {
+  if (!isTauri()) {
+    return { available: false, sourceDir: null, items: [], alreadyMigrated: false };
+  }
+  return invoke<V1MigrationInfo>("detect_v1_migration");
+}
+
+export async function importV1Data(): Promise<MigrationOutcome> {
+  if (!isTauri()) return { copiedFiles: 0, skippedFiles: 0 };
+  return invoke<MigrationOutcome>("import_v1_data");
 }
 
 export async function packCheck(): Promise<PackSnapshot> {

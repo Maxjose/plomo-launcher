@@ -12,6 +12,7 @@ mod accounts;
 mod commands;
 mod config;
 mod error;
+mod migration;
 mod minecraft;
 mod paths;
 mod state;
@@ -55,6 +56,10 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::open_game_dir,
+            commands::open_logs_dir,
+            commands::read_latest_log,
+            commands::detect_v1_migration,
+            commands::import_v1_data,
             commands::pack_status,
             commands::pack_check,
             commands::pack_install,

@@ -5,6 +5,7 @@ use tauri_plugin_opener::OpenerExt;
 use crate::accounts::AccountsSnapshot;
 use crate::config::{Settings, MAX_MEMORY_MB, MIN_MEMORY_MB};
 use crate::error::{AppError, AppResult};
+use crate::migration::{detect_v1, import_from_v1, MigrationOutcome, V1MigrationInfo};
 use crate::state::AppState;
 use crate::updater::{PackSnapshot, VerifyOutcome};
 
@@ -22,12 +23,22 @@ pub struct AppInfo {
     pub data_dir: String,
     pub game_dir: String,
     pub portable: bool,
+    pub total_memory_mb: u32,
     pub min_memory_mb: u32,
     pub max_memory_mb: u32,
 }
 
 #[tauri::command]
 pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> AppInfo {
+    let mut sys = sysinfo::System::new();
+    sys.refresh_memory();
+    let total_mb = (sys.total_memory() / (1024 * 1024)) as u32;
+    // Leave at least 2 GB for the OS, rounded down to 256 MB steps.
+    let safe_max = total_mb
+        .saturating_sub(2048)
+        .clamp(4096, MAX_MEMORY_MB);
+    let max_memory_mb = (safe_max / 256) * 256;
+
     AppInfo {
         version: app.package_info().version.to_string(),
         os: std::env::consts::OS,
@@ -35,8 +46,9 @@ pub fn app_info(app: AppHandle, state: State<'_, AppState>) -> AppInfo {
         data_dir: state.paths.root.display().to_string(),
         game_dir: state.paths.minecraft_dir().display().to_string(),
         portable: state.paths.portable,
+        total_memory_mb: total_mb,
         min_memory_mb: MIN_MEMORY_MB,
-        max_memory_mb: MAX_MEMORY_MB,
+        max_memory_mb,
     }
 }
 
@@ -65,6 +77,41 @@ pub fn open_game_dir(app: AppHandle, state: State<'_, AppState>) -> AppResult<()
     app.opener()
         .open_path(dir.display().to_string(), None::<&str>)
         .map_err(|error| AppError::msg(format!("No se pudo abrir la carpeta del juego: {error}")))
+}
+
+/// Opens the Minecraft logs folder in Explorer / Finder.
+#[tauri::command]
+pub fn open_logs_dir(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    let dir = state.paths.minecraft_dir().join("logs");
+    std::fs::create_dir_all(&dir)?;
+    app.opener()
+        .open_path(dir.display().to_string(), None::<&str>)
+        .map_err(|error| AppError::msg(format!("No se pudo abrir la carpeta de logs: {error}")))
+}
+
+/// Returns the tail (up to 300 lines) of `latest.log` or `launcher-latest.log` for support sharing.
+#[tauri::command]
+pub fn read_latest_log(state: State<'_, AppState>) -> AppResult<String> {
+    let logs = state.paths.minecraft_dir().join("logs");
+    let candidates = [logs.join("latest.log"), logs.join("launcher-latest.log")];
+    let path = candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .ok_or_else(|| AppError::msg("Todavía no existe ningún archivo de log del juego."))?;
+    let raw = std::fs::read_to_string(&path)?;
+    let lines: Vec<&str> = raw.lines().collect();
+    let start = lines.len().saturating_sub(300);
+    Ok(lines[start..].join("\n"))
+}
+
+#[tauri::command]
+pub fn detect_v1_migration(state: State<'_, AppState>) -> V1MigrationInfo {
+    detect_v1(&state.paths)
+}
+
+#[tauri::command]
+pub fn import_v1_data(state: State<'_, AppState>) -> AppResult<MigrationOutcome> {
+    import_from_v1(&state.paths)
 }
 
 #[tauri::command]

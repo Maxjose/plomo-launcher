@@ -33,6 +33,7 @@ hex = "0.4"
 base64 = "0.22"
 rand = "0.8"
 keyring = { version = "3", features = ["windows-native", "apple-native"] }
+sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 url = "2"
 
 [profile.release]
