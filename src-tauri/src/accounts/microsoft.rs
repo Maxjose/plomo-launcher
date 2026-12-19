@@ -124,7 +124,8 @@ where
         .await
         .map_err(|e| AppError::msg(format!("No se pudo abrir el puerto local de inicio de sesión: {e}")))?;
     let port = listener.local_addr()?.port();
-    let redirect_uri = format!("http://127.0.0.1:{port}/callback");
+    // Azure registration for this Client ID only accepts the http://localhost:<port>/ loopback form.
+    let redirect_uri = format!("http://localhost:{port}/");
 
     let verifier = random_urlsafe(32);
     let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -249,15 +250,15 @@ async fn wait_for_oauth_code(
         let first_line = req.lines().next().unwrap_or("");
         let target = first_line.split_whitespace().nth(1).unwrap_or("");
 
-        // Ignore favicon or unrelated browser probes.
-        if !target.starts_with("/callback") {
+        // Ignore favicon or unrelated browser probes; Azure redirects to "/?code=...&state=...".
+        if !target.starts_with("/?") && target != "/" {
             let _ = stream
                 .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 .await;
             continue;
         }
 
-        let parsed = Url::parse(&format!("http://127.0.0.1{target}")).ok();
+        let parsed = Url::parse(&format!("http://localhost{target}")).ok();
         let mut code = None;
         let mut state = None;
         let mut oauth_error = None;
