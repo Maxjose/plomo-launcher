@@ -62,6 +62,11 @@ export const dict = {
     close: "Cerrar",
     filesWord: "archivos",
     installedPrefix: "Pack",
+    launcherUpdateReady: "Nueva versión del launcher",
+    launcherUpdateAction: "Actualizar",
+    launcherUpdateTitle: "Actualizando PLOMO Launcher",
+    launcherUpdateDownloading: "Descargando e instalando actualización...",
+    launcherUpdateRestarting: "Reiniciando PLOMO...",
   },
   en: {
     signIn: "Sign in",
@@ -124,6 +129,11 @@ export const dict = {
     close: "Close",
     filesWord: "files",
     installedPrefix: "Pack",
+    launcherUpdateReady: "New launcher version",
+    launcherUpdateAction: "Update",
+    launcherUpdateTitle: "Updating PLOMO Launcher",
+    launcherUpdateDownloading: "Downloading and installing update...",
+    launcherUpdateRestarting: "Restarting PLOMO...",
   },
 } as const;
 

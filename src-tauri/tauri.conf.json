@@ -30,6 +30,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": "all",
     "publisher": "PLOMO",
     "homepage": "https://playplomo.com",
@@ -54,6 +55,17 @@
     },
     "macOS": {
       "minimumSystemVersion": "11.0"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDU2MUJGRDNBQUNGMUYzQjgKUldTNDgvR3NPdjBiVnNMYkN6SFRRME03ajZwM2JoZWtiUGY4UDBlb1IzRE9HR0dGeHBua0x4L28K",
+      "endpoints": [
+        "https://cdn.playplomo.com/launcher/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

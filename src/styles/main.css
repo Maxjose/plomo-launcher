@@ -401,6 +401,36 @@ input:focus-visible {
   font-size: 13px;
 }
 
+.update-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  margin-top: 14px;
+  align-self: flex-start;
+  background: rgba(25, 29, 32, 0.9);
+  border: 1px solid rgba(232, 165, 60, 0.55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: 13px;
+  color: var(--fg);
+}
+
+.update-banner-btn {
+  padding: 5px 12px;
+  border: 0;
+  background: var(--brass);
+  color: var(--brass-ink);
+  font: 700 11.5px/1 var(--f-display);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.update-banner-btn:hover {
+  background: var(--brass-hi);
+}
+
 .modal-header {
   display: flex;
   align-items: center;

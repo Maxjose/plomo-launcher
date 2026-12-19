@@ -7,6 +7,8 @@ import "@fontsource/share-tech-mono/400.css";
 import "./styles/main.css";
 
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { relaunch } from "@tauri-apps/plugin-process";
+import { check as checkLauncherUpdate, type Update as LauncherUpdate } from "@tauri-apps/plugin-updater";
 
 import bgUrl from "./assets/background.jpg";
 import iconUrl from "./assets/icon.png";
@@ -47,7 +49,7 @@ import {
   selectAccount,
 } from "./ipc";
 
-type ModalKind = "none" | "accounts" | "settings";
+type ModalKind = "none" | "accounts" | "settings" | "self-update";
 
 interface UiState {
   info: AppInfo;
@@ -56,6 +58,10 @@ interface UiState {
   migration: V1MigrationInfo;
   settingsNotice: string | null;
   settingsError: string | null;
+  launcherUpdate: LauncherUpdate | null;
+  selfUpdatePercent: number;
+  selfUpdateStatus: string;
+  selfUpdateError: string | null;
   pack: PackSnapshot;
   downloadProgress: DownloadProgress | null;
   verifyProgress: VerifyProgress | null;
@@ -226,6 +232,10 @@ async function bootstrap(): Promise<void> {
     migration,
     settingsNotice: null,
     settingsError: null,
+    launcherUpdate: null,
+    selfUpdatePercent: 0,
+    selfUpdateStatus: "",
+    selfUpdateError: null,
     pack: {
       state: "checking",
       alphaChannel: settings.alphaChannel,
@@ -400,6 +410,56 @@ async function bootstrap(): Promise<void> {
     render();
   };
 
+  const runSelfUpdate = async (): Promise<void> => {
+    const update = state.launcherUpdate;
+    if (!update) return;
+    const lang = state.settings.language;
+    state.modal = "self-update";
+    state.selfUpdatePercent = 0;
+    state.selfUpdateError = null;
+    state.selfUpdateStatus = t(lang, "launcherUpdateDownloading");
+    render();
+
+    let downloaded = 0;
+    let total = 0;
+    try {
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          total = event.data.contentLength ?? 0;
+          downloaded = 0;
+        } else if (event.event === "Progress") {
+          downloaded += event.data.chunkLength;
+          if (total > 0) {
+            state.selfUpdatePercent = Math.min(100, Math.round((downloaded * 100) / total));
+          }
+          const fill = root.querySelector<HTMLElement>("#selfUpdateFill");
+          if (fill) fill.style.width = `${state.selfUpdatePercent}%`;
+        } else if (event.event === "Finished") {
+          state.selfUpdatePercent = 100;
+          state.selfUpdateStatus = t(lang, "launcherUpdateRestarting");
+          render();
+        }
+      });
+      await relaunch();
+    } catch (err) {
+      state.selfUpdateError = String(err);
+      render();
+    }
+  };
+
+  const checkForLauncherSelfUpdate = async (): Promise<void> => {
+    if (!("__TAURI_INTERNALS__" in window) || state.info.portable) return;
+    try {
+      const update = await checkLauncherUpdate();
+      if (update) {
+        state.launcherUpdate = update;
+        render();
+      }
+    } catch {
+      // Silent: launcher update endpoint may be offline or not yet published.
+    }
+  };
+
   const runCheck = async (): Promise<void> => {
     state.notice = null;
     state.downloadProgress = null;
@@ -524,6 +584,15 @@ async function bootstrap(): Promise<void> {
           </div>
         </header>
 
+        ${
+          state.launcherUpdate
+            ? `<div class="update-banner">
+                 <span>${t(lang, "launcherUpdateReady")} <strong>v${escapeHtml(state.launcherUpdate.version)}</strong></span>
+                 <button class="update-banner-btn" type="button" data-action="start-self-update">${t(lang, "launcherUpdateAction")}</button>
+               </div>`
+            : ""
+        }
+
         <section class="hero">
           <img class="hero-logo" src="${logoUrl}" alt="PLOMO" />
           <p class="status-line ${status.isError ? "status-line--error" : ""}">${escapeHtml(status.text)}</p>
@@ -558,6 +627,7 @@ async function bootstrap(): Promise<void> {
       </main>
       ${state.modal === "accounts" ? renderAccountsModal(state) : ""}
       ${state.modal === "settings" ? renderSettingsModal(state) : ""}
+      ${state.modal === "self-update" ? renderSelfUpdateModal(state) : ""}
     `;
 
     bindEvents(
@@ -574,6 +644,7 @@ async function bootstrap(): Promise<void> {
       runRemoveAccount,
       runCopyLog,
       runImportV1,
+      runSelfUpdate,
       render,
     );
   };
@@ -581,6 +652,27 @@ async function bootstrap(): Promise<void> {
   document.documentElement.lang = state.settings.language;
   render();
   void runCheck();
+  void checkForLauncherSelfUpdate();
+}
+
+function renderSelfUpdateModal(state: UiState): string {
+  const lang = state.settings.language;
+  const ver = state.launcherUpdate ? `v${state.launcherUpdate.version}` : "";
+  return `
+    <div class="backdrop">
+      <div class="modal" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h2 class="modal-title">${t(lang, "launcherUpdateTitle")} ${escapeHtml(ver)}</h2>
+          ${state.selfUpdateError ? `<button class="link-btn" data-action="close-modal" type="button">${t(lang, "close")}</button>` : ""}
+        </div>
+        <p class="status-line" style="margin-bottom:12px">${escapeHtml(state.selfUpdateStatus)}</p>
+        <div class="progress-track" style="max-width:100%">
+          <div class="progress-fill" id="selfUpdateFill" style="width:${state.selfUpdatePercent}%"></div>
+        </div>
+        ${state.selfUpdateError ? `<div class="error-box">${escapeHtml(state.selfUpdateError)}</div>` : ""}
+      </div>
+    </div>
+  `;
 }
 
 function renderAccountsModal(state: UiState): string {
@@ -775,6 +867,7 @@ function bindEvents(
   runRemoveAccount: (accountId: string) => Promise<void>,
   runCopyLog: () => Promise<void>,
   runImportV1: () => Promise<void>,
+  runSelfUpdate: () => Promise<void>,
   render: () => void,
 ): void {
   root.querySelectorAll<HTMLElement>("[data-action]").forEach((el) => {
@@ -815,6 +908,9 @@ function bindEvents(
           break;
         case "import-v1":
           void runImportV1();
+          break;
+        case "start-self-update":
+          void runSelfUpdate();
           break;
         case "toggle-alpha":
           void updateSettings({ alphaChannel: !state.settings.alphaChannel });

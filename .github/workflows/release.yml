@@ -62,11 +62,13 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: --target ${{ matrix.target }}
           tagName: ${{ github.ref_name }}
           releaseName: "PLOMO Launcher ${{ github.ref_name }}"
-          releaseBody: "Instaladores de PLOMO Launcher para Windows (x64) y macOS (Apple Silicon e Intel)."
+          releaseBody: "Instaladores firmados de PLOMO Launcher para Windows (x64) y macOS (Apple Silicon e Intel)."
           releaseDraft: true
-          prerelease: true
-          includeUpdaterJson: false
+          prerelease: false
+          includeUpdaterJson: true
