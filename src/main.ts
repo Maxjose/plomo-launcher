@@ -553,7 +553,8 @@ async function bootstrap(): Promise<void> {
       : escapeHtml(t(lang, "signIn"));
 
     root.innerHTML = `
-      <main class="shell" style="background-image: url('${bgUrl}')">
+      <main class="shell">
+        <img class="shell-bg" src="${bgUrl}" alt="" aria-hidden="true" />
         <header class="topbar" data-tauri-drag-region>
           <div class="topbar-brand" data-tauri-drag-region>
             <img class="topbar-icon" src="${iconUrl}" alt="PLOMO" data-tauri-drag-region />
