@@ -1,3 +1,6 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
 export type Language = "es" | "en";
 
 export interface Settings {
@@ -18,7 +21,50 @@ export interface AppInfo {
   maxMemoryMb: number;
 }
 
-import { invoke } from "@tauri-apps/api/core";
+export type PackState =
+  | "idle"
+  | "checking"
+  | "download"
+  | "update"
+  | "ready"
+  | "installing"
+  | "verifying"
+  | "failed";
+
+export interface PackSnapshot {
+  state: PackState;
+  alphaChannel: boolean;
+  remoteVersion: string | null;
+  installedVersion: string | null;
+  installedChannel: string | null;
+  minecraft: string | null;
+  loader: string | null;
+  java: number | null;
+  pendingFiles: number;
+  pendingBytes: number;
+  totalFiles: number;
+  canPlayOffline: boolean;
+  error: string | null;
+}
+
+export interface DownloadProgress {
+  completedBytes: number;
+  totalBytes: number;
+  completedFiles: number;
+  totalFiles: number;
+  speedBps: number;
+}
+
+export interface VerifyProgress {
+  percent: number;
+  checkedFiles: number;
+  totalFiles: number;
+}
+
+export interface VerifyOutcome {
+  mismatches: number;
+  snapshot: PackSnapshot;
+}
 
 const isTauri = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -28,6 +74,22 @@ const fallbackSettings: Settings = {
   memoryMb: 4096,
   alphaChannel: false,
   activeAccount: null,
+};
+
+const fallbackPack: PackSnapshot = {
+  state: "idle",
+  alphaChannel: false,
+  remoteVersion: null,
+  installedVersion: null,
+  installedChannel: null,
+  minecraft: null,
+  loader: null,
+  java: null,
+  pendingFiles: 0,
+  pendingBytes: 0,
+  totalFiles: 0,
+  canPlayOffline: false,
+  error: null,
 };
 
 export async function fetchAppInfo(): Promise<AppInfo> {
@@ -62,4 +124,42 @@ export async function persistSettings(settings: Settings): Promise<Settings> {
 export async function openGameFolder(): Promise<void> {
   if (!isTauri()) return;
   await invoke<void>("open_game_dir");
+}
+
+export async function packCheck(): Promise<PackSnapshot> {
+  if (!isTauri()) return { ...fallbackPack };
+  return invoke<PackSnapshot>("pack_check");
+}
+
+export async function packInstall(): Promise<PackSnapshot> {
+  if (!isTauri()) return { ...fallbackPack };
+  return invoke<PackSnapshot>("pack_install");
+}
+
+export async function packVerify(): Promise<VerifyOutcome> {
+  if (!isTauri()) return { mismatches: 0, snapshot: { ...fallbackPack } };
+  return invoke<VerifyOutcome>("pack_verify");
+}
+
+export async function packCancel(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke<void>("pack_cancel");
+}
+
+export async function listenPackProgress(
+  handler: (progress: DownloadProgress) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  return listen<DownloadProgress>("pack://progress", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function listenVerifyProgress(
+  handler: (progress: VerifyProgress) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  return listen<VerifyProgress>("pack://verify-progress", (event) => {
+    handler(event.payload);
+  });
 }

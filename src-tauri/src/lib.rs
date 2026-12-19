@@ -55,6 +55,11 @@ pub fn run() {
             commands::get_settings,
             commands::save_settings,
             commands::open_game_dir,
+            commands::pack_status,
+            commands::pack_check,
+            commands::pack_install,
+            commands::pack_verify,
+            commands::pack_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the PLOMO launcher");

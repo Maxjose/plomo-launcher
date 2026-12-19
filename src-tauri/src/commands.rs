@@ -1,10 +1,14 @@
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::config::{Settings, MAX_MEMORY_MB, MIN_MEMORY_MB};
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
+use crate::updater::{PackSnapshot, VerifyOutcome};
+
+pub const EVENT_PACK_PROGRESS: &str = "pack://progress";
+pub const EVENT_VERIFY_PROGRESS: &str = "pack://verify-progress";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,7 +47,10 @@ pub fn get_settings(state: State<'_, AppState>) -> Settings {
 pub fn save_settings(state: State<'_, AppState>, settings: Settings) -> AppResult<Settings> {
     let settings = settings.sanitized();
     settings.save(&state.paths.settings_file())?;
-    *state.settings.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = settings.clone();
+    *state
+        .settings
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings.clone();
     Ok(settings)
 }
 
@@ -55,4 +62,44 @@ pub fn open_game_dir(app: AppHandle, state: State<'_, AppState>) -> AppResult<()
     app.opener()
         .open_path(dir.display().to_string(), None::<&str>)
         .map_err(|error| AppError::msg(format!("No se pudo abrir la carpeta del juego: {error}")))
+}
+
+#[tauri::command]
+pub async fn pack_status(state: State<'_, AppState>) -> AppResult<PackSnapshot> {
+    Ok(state.pack.snapshot(&state.paths).await)
+}
+
+#[tauri::command]
+pub async fn pack_check(state: State<'_, AppState>) -> AppResult<PackSnapshot> {
+    let alpha = state.settings().alpha_channel;
+    Ok(state.pack.check(&state.paths, alpha).await)
+}
+
+#[tauri::command]
+pub async fn pack_install(app: AppHandle, state: State<'_, AppState>) -> AppResult<PackSnapshot> {
+    let handle = app.clone();
+    state
+        .pack
+        .install(&state.paths, move |progress| {
+            let _ = handle.emit(EVENT_PACK_PROGRESS, &progress);
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn pack_verify(app: AppHandle, state: State<'_, AppState>) -> AppResult<VerifyOutcome> {
+    let alpha = state.settings().alpha_channel;
+    let handle = app.clone();
+    state
+        .pack
+        .verify(&state.paths, alpha, move |progress| {
+            let _ = handle.emit(EVENT_VERIFY_PROGRESS, &progress);
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn pack_cancel(state: State<'_, AppState>) -> AppResult<()> {
+    state.pack.cancel().await;
+    Ok(())
 }

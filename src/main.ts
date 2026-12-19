@@ -12,11 +12,20 @@ import logoUrl from "./assets/logo.png";
 import { t } from "./i18n";
 import {
   type AppInfo,
+  type DownloadProgress,
   type Language,
+  type PackSnapshot,
   type Settings,
+  type VerifyProgress,
   fetchAppInfo,
   fetchSettings,
+  listenPackProgress,
+  listenVerifyProgress,
   openGameFolder,
+  packCancel,
+  packCheck,
+  packInstall,
+  packVerify,
   persistSettings,
 } from "./ipc";
 
@@ -25,12 +34,21 @@ type ModalKind = "none" | "accounts" | "settings";
 interface UiState {
   info: AppInfo;
   settings: Settings;
+  pack: PackSnapshot;
+  downloadProgress: DownloadProgress | null;
+  verifyProgress: VerifyProgress | null;
+  notice: string | null;
   modal: ModalKind;
-  statusMessage: string | null;
 }
 
 function formatMemory(mb: number): string {
   return `${(mb / 1024).toFixed(mb % 1024 === 0 ? 0 : 2)} GB (${mb} MB)`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 function escapeHtml(text: string): string {
@@ -41,6 +59,101 @@ function escapeHtml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
+function computeProgressPercent(state: UiState): number {
+  if (state.pack.state === "installing" && state.downloadProgress) {
+    const { completedBytes, totalBytes, completedFiles, totalFiles } = state.downloadProgress;
+    if (totalBytes > 0) return Math.min(100, Math.round((completedBytes * 100) / totalBytes));
+    if (totalFiles > 0) return Math.min(100, Math.round((completedFiles * 100) / totalFiles));
+    return 100;
+  }
+  if (state.pack.state === "verifying" && state.verifyProgress) {
+    return state.verifyProgress.percent;
+  }
+  if (state.pack.state === "ready") return 100;
+  return 0;
+}
+
+function computeStatus(state: UiState): { text: string; isError: boolean } {
+  const lang = state.settings.language;
+  const p = state.pack;
+
+  if (state.notice) return { text: state.notice, isError: false };
+
+  switch (p.state) {
+    case "idle":
+    case "checking":
+      return { text: t(lang, "statusChecking"), isError: false };
+    case "download": {
+      const ver = p.remoteVersion ? ` v${p.remoteVersion}` : "";
+      const meta = p.minecraft && p.loader ? ` · MC ${p.minecraft} (${p.loader})` : "";
+      return {
+        text: `${t(lang, "statusDownloadReady")}${ver}${meta} · ${p.pendingFiles} ${t(lang, "filesWord")} (${formatBytes(p.pendingBytes)})`,
+        isError: false,
+      };
+    }
+    case "update": {
+      const ver = p.remoteVersion ? ` v${p.remoteVersion}` : "";
+      return {
+        text: `${t(lang, "statusUpdateReady")}${ver} · ${p.pendingFiles} ${t(lang, "filesWord")} (${formatBytes(p.pendingBytes)})`,
+        isError: false,
+      };
+    }
+    case "ready": {
+      const meta = p.minecraft && p.loader ? `MC ${p.minecraft} · ${p.loader} · ` : "";
+      return { text: `${meta}${t(lang, "statusReady")}`, isError: false };
+    }
+    case "installing": {
+      if (state.downloadProgress) {
+        const dp = state.downloadProgress;
+        const speed = dp.speedBps > 0 ? ` · ${formatBytes(dp.speedBps)}/s` : "";
+        return {
+          text: `${t(lang, "statusInstalling")} ${formatBytes(dp.completedBytes)} / ${formatBytes(dp.totalBytes)} (${dp.completedFiles}/${dp.totalFiles})${speed}`,
+          isError: false,
+        };
+      }
+      return { text: t(lang, "statusInstalling"), isError: false };
+    }
+    case "verifying": {
+      if (state.verifyProgress) {
+        const vp = state.verifyProgress;
+        return {
+          text: `${t(lang, "statusVerifying")} ${vp.percent}% (${vp.checkedFiles}/${vp.totalFiles})`,
+          isError: false,
+        };
+      }
+      return { text: t(lang, "statusVerifying"), isError: false };
+    }
+    case "failed":
+      if (p.canPlayOffline) {
+        return { text: t(lang, "statusOffline"), isError: false };
+      }
+      return { text: p.error ?? "Error", isError: true };
+  }
+}
+
+function computePrimaryButton(state: UiState): { label: string; disabled: boolean } {
+  const lang = state.settings.language;
+  switch (state.pack.state) {
+    case "idle":
+    case "checking":
+      return { label: t(lang, "actionChecking"), disabled: true };
+    case "download":
+      return { label: t(lang, "actionDownload"), disabled: false };
+    case "update":
+      return { label: t(lang, "actionUpdate"), disabled: false };
+    case "ready":
+      return { label: t(lang, "actionPlay"), disabled: false };
+    case "installing":
+      return { label: t(lang, "actionInstalling"), disabled: true };
+    case "verifying":
+      return { label: t(lang, "actionVerifying"), disabled: true };
+    case "failed":
+      return state.pack.canPlayOffline
+        ? { label: t(lang, "actionPlay"), disabled: false }
+        : { label: t(lang, "actionRetry"), disabled: false };
+  }
+}
+
 async function bootstrap(): Promise<void> {
   const root = document.getElementById("app");
   if (!root) return;
@@ -49,23 +162,132 @@ async function bootstrap(): Promise<void> {
   const state: UiState = {
     info,
     settings,
+    pack: {
+      state: "checking",
+      alphaChannel: settings.alphaChannel,
+      remoteVersion: null,
+      installedVersion: null,
+      installedChannel: null,
+      minecraft: null,
+      loader: null,
+      java: null,
+      pendingFiles: 0,
+      pendingBytes: 0,
+      totalFiles: 0,
+      canPlayOffline: false,
+      error: null,
+    },
+    downloadProgress: null,
+    verifyProgress: null,
+    notice: null,
     modal: "none",
-    statusMessage: null,
+  };
+
+  // Fast DOM-only updater for high-frequency progress events (avoids full re-render flicker).
+  const patchProgressDom = (): void => {
+    const pct = computeProgressPercent(state);
+    const status = computeStatus(state);
+    const fill = root.querySelector<HTMLElement>(".progress-fill");
+    const track = root.querySelector<HTMLElement>(".progress-track");
+    const line = root.querySelector<HTMLElement>(".status-line");
+    if (fill) fill.style.width = `${pct}%`;
+    if (track) track.setAttribute("aria-valuenow", String(pct));
+    if (line) {
+      line.textContent = status.text;
+      line.classList.toggle("status-line--error", status.isError);
+    }
+  };
+
+  await listenPackProgress((progress) => {
+    state.downloadProgress = progress;
+    patchProgressDom();
+  });
+
+  await listenVerifyProgress((progress) => {
+    state.verifyProgress = progress;
+    patchProgressDom();
+  });
+
+  const runCheck = async (): Promise<void> => {
+    state.notice = null;
+    state.downloadProgress = null;
+    state.verifyProgress = null;
+    state.pack = { ...state.pack, state: "checking", error: null };
+    render();
+    try {
+      state.pack = await packCheck();
+    } catch (err) {
+      state.pack = { ...state.pack, state: "failed", error: String(err) };
+    }
+    render();
+  };
+
+  const runInstall = async (): Promise<void> => {
+    state.notice = null;
+    state.downloadProgress = {
+      completedBytes: 0,
+      totalBytes: state.pack.pendingBytes,
+      completedFiles: 0,
+      totalFiles: state.pack.pendingFiles,
+      speedBps: 0,
+    };
+    state.pack = { ...state.pack, state: "installing", error: null };
+    render();
+    try {
+      state.pack = await packInstall();
+      state.downloadProgress = null;
+    } catch (err) {
+      state.downloadProgress = null;
+      state.pack = { ...state.pack, state: "failed", error: String(err) };
+    }
+    render();
+  };
+
+  const runVerify = async (): Promise<void> => {
+    state.modal = "none";
+    state.notice = null;
+    state.verifyProgress = { percent: 0, checkedFiles: 0, totalFiles: state.pack.totalFiles };
+    state.pack = { ...state.pack, state: "verifying", error: null };
+    render();
+    try {
+      const outcome = await packVerify();
+      state.verifyProgress = null;
+      state.pack = outcome.snapshot;
+      const lang = state.settings.language;
+      state.notice =
+        outcome.mismatches === 0
+          ? t(lang, "statusVerifyOk")
+          : `${outcome.mismatches} ${t(lang, "statusVerifyFound")}`;
+    } catch (err) {
+      state.verifyProgress = null;
+      state.pack = { ...state.pack, state: "failed", error: String(err) };
+    }
+    render();
   };
 
   const updateSettings = async (patch: Partial<Settings>): Promise<void> => {
+    const channelChanged =
+      patch.alphaChannel !== undefined && patch.alphaChannel !== state.settings.alphaChannel;
     const next = await persistSettings({ ...state.settings, ...patch });
     state.settings = next;
     document.documentElement.lang = next.language;
     render();
+    if (channelChanged) {
+      await runCheck();
+    }
   };
 
   const render = (): void => {
     const lang = state.settings.language;
     const isAlpha = state.settings.alphaChannel;
-    const statusText =
-      state.statusMessage ??
-      (isAlpha ? t(lang, "statusAlpha") : t(lang, "statusReady"));
+    const status = computeStatus(state);
+    const pct = computeProgressPercent(state);
+    const primary = computePrimaryButton(state);
+    const isBusy = state.pack.state === "installing" || state.pack.state === "verifying";
+
+    const packVersionTag = state.pack.installedVersion
+      ? `${t(lang, "installedPrefix")} v${state.pack.installedVersion}${state.pack.installedChannel === "alpha" ? " (alpha)" : ""} · `
+      : "";
 
     root.innerHTML = `
       <main class="shell" style="background-image: url('${bgUrl}')">
@@ -88,18 +310,25 @@ async function bootstrap(): Promise<void> {
 
         <section class="hero">
           <img class="hero-logo" src="${logoUrl}" alt="PLOMO" />
-          <p class="status-line">${escapeHtml(statusText)}</p>
-          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-            <div class="progress-fill" style="width: 0%"></div>
+          <p class="status-line ${status.isError ? "status-line--error" : ""}">${escapeHtml(status.text)}</p>
+          <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+            <div class="progress-fill" style="width: ${pct}%"></div>
           </div>
-          <button class="cta-btn" data-action="primary" type="button">
-            ${t(lang, "actionDownload")}
-          </button>
+          <div class="cta-row">
+            <button class="cta-btn" data-action="primary" type="button" ${primary.disabled ? "disabled" : ""}>
+              ${primary.label}
+            </button>
+            ${
+              isBusy
+                ? `<button class="cancel-btn" data-action="cancel" type="button">${t(lang, "cancel")}</button>`
+                : ""
+            }
+          </div>
         </section>
 
         <footer class="footer">
           <div class="footer-links">
-            <button class="link-btn" data-action="check-updates" type="button">
+            <button class="link-btn" data-action="check-updates" type="button" ${isBusy ? "disabled" : ""}>
               ${t(lang, "checkUpdates")}
             </button>
             <button class="link-btn" data-action="open-folder" type="button">
@@ -107,7 +336,7 @@ async function bootstrap(): Promise<void> {
             </button>
           </div>
           <div class="version-meta">
-            Launcher v${escapeHtml(state.info.version)} · ${escapeHtml(state.info.os)}/${escapeHtml(state.info.arch)}
+            ${escapeHtml(packVersionTag)}Launcher v${escapeHtml(state.info.version)} · ${escapeHtml(state.info.os)}/${escapeHtml(state.info.arch)}
           </div>
         </footer>
       </main>
@@ -115,11 +344,12 @@ async function bootstrap(): Promise<void> {
       ${state.modal === "settings" ? renderSettingsModal(state) : ""}
     `;
 
-    bindEvents(root, state, updateSettings, render);
+    bindEvents(root, state, updateSettings, runCheck, runInstall, runVerify, render);
   };
 
   document.documentElement.lang = state.settings.language;
   render();
+  void runCheck();
 }
 
 function renderAccountsModal(state: UiState): string {
@@ -145,6 +375,11 @@ function renderAccountsModal(state: UiState): string {
 function renderSettingsModal(state: UiState): string {
   const lang = state.settings.language;
   const maxMem = Math.min(state.info.maxMemoryMb, 16384);
+  const canVerify =
+    state.pack.state !== "installing" &&
+    state.pack.state !== "verifying" &&
+    state.pack.state !== "checking";
+
   return `
     <div class="backdrop" data-action="backdrop-close">
       <div class="modal" role="dialog" aria-modal="true">
@@ -196,6 +431,18 @@ function renderSettingsModal(state: UiState): string {
           </div>
         </div>
 
+        <div class="field">
+          <div class="toggle-row">
+            <div>
+              <div class="field-label" style="margin-bottom:2px">${t(lang, "verifyFiles")}</div>
+              <p class="field-hint" style="margin:0">${t(lang, "verifyHint")}</p>
+            </div>
+            <button class="pill-btn" type="button" data-action="verify-files" ${canVerify ? "" : "disabled"}>
+              ${t(lang, "verifyButton")}
+            </button>
+          </div>
+        </div>
+
         <div class="field" style="margin-bottom:0">
           <div class="field-label"><span>${t(lang, "dataDirLabel")}</span></div>
           <div class="mono-box">${escapeHtml(state.info.gameDir)}</div>
@@ -209,6 +456,9 @@ function bindEvents(
   root: HTMLElement,
   state: UiState,
   updateSettings: (patch: Partial<Settings>) => Promise<void>,
+  runCheck: () => Promise<void>,
+  runInstall: () => Promise<void>,
+  runVerify: () => Promise<void>,
   render: () => void,
 ): void {
   root.querySelectorAll<HTMLElement>("[data-action]").forEach((el) => {
@@ -236,10 +486,26 @@ function bindEvents(
           void updateSettings({ alphaChannel: !state.settings.alphaChannel });
           break;
         case "check-updates":
-        case "primary":
-          state.statusMessage = null;
-          render();
+          void runCheck();
           break;
+        case "verify-files":
+          void runVerify();
+          break;
+        case "cancel":
+          void packCancel();
+          break;
+        case "primary": {
+          const s = state.pack.state;
+          if (s === "download" || s === "update") {
+            void runInstall();
+          } else if (s === "failed" && !state.pack.canPlayOffline) {
+            void runCheck();
+          } else if (s === "ready" || (s === "failed" && state.pack.canPlayOffline)) {
+            state.notice = t(state.settings.language, "statusLaunchPhase2");
+            render();
+          }
+          break;
+        }
       }
     });
   });
