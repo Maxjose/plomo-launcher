@@ -24,6 +24,7 @@ pub struct MetaIndexEntry {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MetaPackageIndex {
+    #[allow(dead_code)]
     pub uid: String,
     pub versions: Vec<MetaVersionEntry>,
 }
@@ -36,6 +37,7 @@ pub struct MetaVersionEntry {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct MetaComponent {
+    #[allow(dead_code)]
     pub uid: String,
     pub version: String,
     #[serde(default, rename = "mainClass")]

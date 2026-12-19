@@ -11,6 +11,7 @@ import iconUrl from "./assets/icon.png";
 import logoUrl from "./assets/logo.png";
 import { t } from "./i18n";
 import {
+  type AccountsSnapshot,
   type AppInfo,
   type DownloadProgress,
   type Language,
@@ -18,6 +19,9 @@ import {
   type PackSnapshot,
   type Settings,
   type VerifyProgress,
+  addOfflineAccount,
+  cancelMicrosoftLogin,
+  fetchAccounts,
   fetchAppInfo,
   fetchSettings,
   launchGame,
@@ -25,12 +29,15 @@ import {
   listenLaunchState,
   listenPackProgress,
   listenVerifyProgress,
+  loginMicrosoftAccount,
   openGameFolder,
   packCancel,
   packCheck,
   packInstall,
   packVerify,
   persistSettings,
+  removeAccount,
+  selectAccount,
 } from "./ipc";
 
 type ModalKind = "none" | "accounts" | "settings";
@@ -38,11 +45,14 @@ type ModalKind = "none" | "accounts" | "settings";
 interface UiState {
   info: AppInfo;
   settings: Settings;
+  accounts: AccountsSnapshot;
   pack: PackSnapshot;
   downloadProgress: DownloadProgress | null;
   verifyProgress: VerifyProgress | null;
   launchPhase: "idle" | "preparing" | "running";
   launchProgress: LaunchProgress | null;
+  msLoginBusy: boolean;
+  accountError: string | null;
   notice: string | null;
   noticeIsError: boolean;
   modal: ModalKind;
@@ -184,10 +194,15 @@ async function bootstrap(): Promise<void> {
   const root = document.getElementById("app");
   if (!root) return;
 
-  const [info, settings] = await Promise.all([fetchAppInfo(), fetchSettings()]);
+  const [info, settings, accounts] = await Promise.all([
+    fetchAppInfo(),
+    fetchSettings(),
+    fetchAccounts(),
+  ]);
   const state: UiState = {
     info,
     settings,
+    accounts,
     pack: {
       state: "checking",
       alphaChannel: settings.alphaChannel,
@@ -207,6 +222,8 @@ async function bootstrap(): Promise<void> {
     verifyProgress: null,
     launchPhase: "idle",
     launchProgress: null,
+    msLoginBusy: false,
+    accountError: null,
     notice: null,
     noticeIsError: false,
     modal: "none",
@@ -262,6 +279,12 @@ async function bootstrap(): Promise<void> {
   });
 
   const runLaunch = async (): Promise<void> => {
+    if (!state.accounts.activeAccountId) {
+      state.accountError = t(state.settings.language, "accountRequired");
+      state.modal = "accounts";
+      render();
+      return;
+    }
     state.notice = null;
     state.noticeIsError = false;
     state.launchPhase = "preparing";
@@ -276,6 +299,43 @@ async function bootstrap(): Promise<void> {
       state.noticeIsError = true;
       render();
     }
+  };
+
+  const runMicrosoftLogin = async (): Promise<void> => {
+    state.msLoginBusy = true;
+    state.accountError = null;
+    render();
+    try {
+      state.accounts = await loginMicrosoftAccount();
+      state.msLoginBusy = false;
+      state.accountError = null;
+    } catch (err) {
+      state.msLoginBusy = false;
+      state.accountError = String(err);
+    }
+    render();
+  };
+
+  const runAddOffline = async (username: string): Promise<void> => {
+    state.accountError = null;
+    try {
+      state.accounts = await addOfflineAccount(username);
+    } catch (err) {
+      state.accountError = String(err);
+    }
+    render();
+  };
+
+  const runSelectAccount = async (accountId: string): Promise<void> => {
+    state.accountError = null;
+    state.accounts = await selectAccount(accountId);
+    render();
+  };
+
+  const runRemoveAccount = async (accountId: string): Promise<void> => {
+    state.accountError = null;
+    state.accounts = await removeAccount(accountId);
+    render();
   };
 
   const runCheck = async (): Promise<void> => {
@@ -359,6 +419,13 @@ async function bootstrap(): Promise<void> {
       ? `${t(lang, "installedPrefix")} v${state.pack.installedVersion}${state.pack.installedChannel === "alpha" ? " (alpha)" : ""} · `
       : "";
 
+    const activeAcc = state.accounts.accounts.find(
+      (a) => a.id === state.accounts.activeAccountId,
+    );
+    const accountLabel = activeAcc
+      ? `${activeAcc.username} · ${activeAcc.kind === "microsoft" ? "MS" : "OFFLINE"}`
+      : t(lang, "signIn");
+
     root.innerHTML = `
       <main class="shell" style="background-image: url('${bgUrl}')">
         <header class="topbar">
@@ -370,7 +437,7 @@ async function bootstrap(): Promise<void> {
           </div>
           <div class="topbar-actions">
             <button class="pill-btn" data-action="open-accounts" type="button">
-              ${t(lang, "signIn")}
+              ${escapeHtml(accountLabel)}
             </button>
             <button class="pill-btn" data-action="open-settings" type="button">
               ${t(lang, "settings")}
@@ -414,7 +481,20 @@ async function bootstrap(): Promise<void> {
       ${state.modal === "settings" ? renderSettingsModal(state) : ""}
     `;
 
-    bindEvents(root, state, updateSettings, runCheck, runInstall, runVerify, runLaunch, render);
+    bindEvents(
+      root,
+      state,
+      updateSettings,
+      runCheck,
+      runInstall,
+      runVerify,
+      runLaunch,
+      runMicrosoftLogin,
+      runAddOffline,
+      runSelectAccount,
+      runRemoveAccount,
+      render,
+    );
   };
 
   document.documentElement.lang = state.settings.language;
@@ -424,6 +504,33 @@ async function bootstrap(): Promise<void> {
 
 function renderAccountsModal(state: UiState): string {
   const lang = state.settings.language;
+  const rows =
+    state.accounts.accounts.length === 0
+      ? `<p class="field-hint">${t(lang, "accountsEmpty")}</p>`
+      : `<div class="account-list">${state.accounts.accounts
+          .map((acc) => {
+            const isActive = acc.id === state.accounts.activeAccountId;
+            return `
+              <div class="account-row ${isActive ? "account-row--active" : ""}">
+                <div class="account-info">
+                  <span class="account-name">${escapeHtml(acc.username)}</span>
+                  <span class="account-tag ${acc.kind === "microsoft" ? "account-tag--ms" : ""}">
+                    ${acc.kind === "microsoft" ? "Microsoft" : "Offline"}
+                  </span>
+                </div>
+                <div class="account-actions">
+                  ${
+                    isActive
+                      ? `<span class="account-tag account-tag--ms">${t(lang, "accountActive")}</span>`
+                      : `<button class="link-btn" type="button" data-select-account="${escapeHtml(acc.id)}">${t(lang, "accountUse")}</button>`
+                  }
+                  <button class="link-btn" type="button" data-remove-account="${escapeHtml(acc.id)}">${t(lang, "accountRemove")}</button>
+                </div>
+              </div>
+            `;
+          })
+          .join("")}</div>`;
+
   return `
     <div class="backdrop" data-action="backdrop-close">
       <div class="modal" role="dialog" aria-modal="true">
@@ -431,12 +538,28 @@ function renderAccountsModal(state: UiState): string {
           <h2 class="modal-title">${t(lang, "accountsTitle")}</h2>
           <button class="link-btn" data-action="close-modal" type="button">${t(lang, "close")}</button>
         </div>
-        <p class="field-hint">${t(lang, "accountsDesc")}</p>
+        <p class="field-hint" style="margin-top:0">${t(lang, "accountsDesc")}</p>
+        ${rows}
         <div class="stack-btns">
-          <button class="pill-btn" type="button" disabled>${t(lang, "loginMicrosoft")}</button>
-          <button class="pill-btn" type="button" disabled>${t(lang, "addOffline")}</button>
+          ${
+            state.msLoginBusy
+              ? `<p class="field-hint" style="margin:0">${t(lang, "loginWaiting")}</p>
+                 <button class="pill-btn" type="button" data-action="cancel-ms-login">${t(lang, "cancel")}</button>`
+              : `<button class="pill-btn" type="button" data-action="login-ms">${t(lang, "loginMicrosoft")}</button>`
+          }
         </div>
-        <p class="field-hint">${t(lang, "accountsPhaseNote")}</p>
+        <form class="offline-form" id="offlineForm">
+          <input
+            class="text-input"
+            id="offlineUsername"
+            type="text"
+            maxlength="16"
+            autocomplete="off"
+            placeholder="${escapeHtml(t(lang, "offlinePlaceholder"))}"
+          />
+          <button class="pill-btn" type="submit">${t(lang, "addOffline")}</button>
+        </form>
+        ${state.accountError ? `<div class="error-box">${escapeHtml(state.accountError)}</div>` : ""}
       </div>
     </div>
   `;
@@ -530,6 +653,10 @@ function bindEvents(
   runInstall: () => Promise<void>,
   runVerify: () => Promise<void>,
   runLaunch: () => Promise<void>,
+  runMicrosoftLogin: () => Promise<void>,
+  runAddOffline: (username: string) => Promise<void>,
+  runSelectAccount: (accountId: string) => Promise<void>,
+  runRemoveAccount: (accountId: string) => Promise<void>,
   render: () => void,
 ): void {
   root.querySelectorAll<HTMLElement>("[data-action]").forEach((el) => {
@@ -565,6 +692,12 @@ function bindEvents(
         case "cancel":
           void packCancel();
           break;
+        case "login-ms":
+          void runMicrosoftLogin();
+          break;
+        case "cancel-ms-login":
+          void cancelMicrosoftLogin();
+          break;
         case "primary": {
           const s = state.pack.state;
           if (s === "download" || s === "update") {
@@ -579,6 +712,29 @@ function bindEvents(
       }
     });
   });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-select-account]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.selectAccount;
+      if (id) void runSelectAccount(id);
+    });
+  });
+
+  root.querySelectorAll<HTMLButtonElement>("[data-remove-account]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.removeAccount;
+      if (id) void runRemoveAccount(id);
+    });
+  });
+
+  const offlineForm = root.querySelector<HTMLFormElement>("#offlineForm");
+  const offlineInput = root.querySelector<HTMLInputElement>("#offlineUsername");
+  if (offlineForm && offlineInput) {
+    offlineForm.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      void runAddOffline(offlineInput.value);
+    });
+  }
 
   root.querySelectorAll<HTMLButtonElement>("[data-lang-choice]").forEach((btn) => {
     btn.addEventListener("click", () => {

@@ -2,9 +2,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::accounts::AccountsSnapshot;
 use crate::config::{Settings, MAX_MEMORY_MB, MIN_MEMORY_MB};
 use crate::error::{AppError, AppResult};
-use crate::minecraft::launch::LaunchAccount;
 use crate::state::AppState;
 use crate::updater::{PackSnapshot, VerifyOutcome};
 
@@ -108,18 +108,78 @@ pub async fn pack_cancel(state: State<'_, AppState>) -> AppResult<()> {
 }
 
 #[tauri::command]
-pub async fn launch_game(
+pub async fn accounts_list(state: State<'_, AppState>) -> AppResult<AccountsSnapshot> {
+    let active = state.settings().active_account;
+    Ok(state.accounts.snapshot(active).await)
+}
+
+#[tauri::command]
+pub async fn account_add_offline(
+    state: State<'_, AppState>,
+    username: String,
+) -> AppResult<AccountsSnapshot> {
+    let record = state.accounts.add_offline(&username).await?;
+    state.set_active_account(Some(record.id.clone()));
+    Ok(state.accounts.snapshot(Some(record.id)).await)
+}
+
+#[tauri::command]
+pub async fn account_login_microsoft(
     app: AppHandle,
     state: State<'_, AppState>,
-    username: Option<String>,
-) -> AppResult<String> {
+) -> AppResult<AccountsSnapshot> {
+    let opener = app.clone();
+    let record = state
+        .accounts
+        .login_microsoft(move |url| {
+            opener
+                .opener()
+                .open_url(url, None::<&str>)
+                .map_err(|e| AppError::msg(format!("No se pudo abrir el navegador: {e}")))
+        })
+        .await?;
+    state.set_active_account(Some(record.id.clone()));
+    Ok(state.accounts.snapshot(Some(record.id)).await)
+}
+
+#[tauri::command]
+pub async fn account_cancel_login(state: State<'_, AppState>) -> AppResult<()> {
+    state.accounts.cancel_microsoft_login().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn account_select(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> AppResult<AccountsSnapshot> {
+    state.set_active_account(Some(account_id.clone()));
+    Ok(state.accounts.snapshot(Some(account_id)).await)
+}
+
+#[tauri::command]
+pub async fn account_remove(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> AppResult<AccountsSnapshot> {
+    let next_active = state.accounts.remove(&account_id).await?;
+    let current = state.settings().active_account;
+    let resolved = if current.as_deref() == Some(account_id.as_str()) {
+        state.set_active_account(next_active.clone());
+        next_active
+    } else {
+        current
+    };
+    Ok(state.accounts.snapshot(resolved).await)
+}
+
+#[tauri::command]
+pub async fn launch_game(app: AppHandle, state: State<'_, AppState>) -> AppResult<String> {
     let settings = state.settings();
-    let name = username
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("PlomoPlayer");
-    let account = LaunchAccount::offline_fallback(name);
+    let account = state
+        .accounts
+        .resolve_for_launch(settings.active_account.clone())
+        .await?;
 
     let progress_handle = app.clone();
     let state_handle = app.clone();

@@ -79,6 +79,22 @@ export interface LaunchStateEvent {
   error: string | null;
 }
 
+export type AccountKind = "microsoft" | "offline";
+
+export interface AccountRecord {
+  id: string;
+  kind: AccountKind;
+  username: string;
+  uuid: string;
+  skinUrl: string | null;
+  expiresAt: number | null;
+}
+
+export interface AccountsSnapshot {
+  accounts: AccountRecord[];
+  activeAccountId: string | null;
+}
+
 const isTauri = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -177,9 +193,39 @@ export async function listenVerifyProgress(
   });
 }
 
-export async function launchGame(username?: string): Promise<string> {
+export async function launchGame(): Promise<string> {
   if (!isTauri()) return "";
-  return invoke<string>("launch_game", { username: username ?? null });
+  return invoke<string>("launch_game");
+}
+
+export async function fetchAccounts(): Promise<AccountsSnapshot> {
+  if (!isTauri()) return { accounts: [], activeAccountId: null };
+  return invoke<AccountsSnapshot>("accounts_list");
+}
+
+export async function addOfflineAccount(username: string): Promise<AccountsSnapshot> {
+  if (!isTauri()) return { accounts: [], activeAccountId: null };
+  return invoke<AccountsSnapshot>("account_add_offline", { username });
+}
+
+export async function loginMicrosoftAccount(): Promise<AccountsSnapshot> {
+  if (!isTauri()) return { accounts: [], activeAccountId: null };
+  return invoke<AccountsSnapshot>("account_login_microsoft");
+}
+
+export async function cancelMicrosoftLogin(): Promise<void> {
+  if (!isTauri()) return;
+  await invoke<void>("account_cancel_login");
+}
+
+export async function selectAccount(accountId: string): Promise<AccountsSnapshot> {
+  if (!isTauri()) return { accounts: [], activeAccountId: null };
+  return invoke<AccountsSnapshot>("account_select", { accountId });
+}
+
+export async function removeAccount(accountId: string): Promise<AccountsSnapshot> {
+  if (!isTauri()) return { accounts: [], activeAccountId: null };
+  return invoke<AccountsSnapshot>("account_remove", { accountId });
 }
 
 export async function listenLaunchProgress(
