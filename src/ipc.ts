@@ -66,6 +66,19 @@ export interface VerifyOutcome {
   snapshot: PackSnapshot;
 }
 
+export interface LaunchProgress {
+  phase: string;
+  percent: number;
+  detail: string;
+}
+
+export interface LaunchStateEvent {
+  state: "running" | "exited" | "failed";
+  exitCode: number | null;
+  logFile: string | null;
+  error: string | null;
+}
+
 const isTauri = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -160,6 +173,29 @@ export async function listenVerifyProgress(
 ): Promise<UnlistenFn> {
   if (!isTauri()) return () => {};
   return listen<VerifyProgress>("pack://verify-progress", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function launchGame(username?: string): Promise<string> {
+  if (!isTauri()) return "";
+  return invoke<string>("launch_game", { username: username ?? null });
+}
+
+export async function listenLaunchProgress(
+  handler: (progress: LaunchProgress) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  return listen<LaunchProgress>("launch://progress", (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function listenLaunchState(
+  handler: (ev: LaunchStateEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauri()) return () => {};
+  return listen<LaunchStateEvent>("launch://state", (event) => {
     handler(event.payload);
   });
 }

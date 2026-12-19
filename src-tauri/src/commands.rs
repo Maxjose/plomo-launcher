@@ -4,11 +4,14 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::config::{Settings, MAX_MEMORY_MB, MIN_MEMORY_MB};
 use crate::error::{AppError, AppResult};
+use crate::minecraft::launch::LaunchAccount;
 use crate::state::AppState;
 use crate::updater::{PackSnapshot, VerifyOutcome};
 
 pub const EVENT_PACK_PROGRESS: &str = "pack://progress";
 pub const EVENT_VERIFY_PROGRESS: &str = "pack://verify-progress";
+pub const EVENT_LAUNCH_PROGRESS: &str = "launch://progress";
+pub const EVENT_LAUNCH_STATE: &str = "launch://state";
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -102,4 +105,36 @@ pub async fn pack_verify(app: AppHandle, state: State<'_, AppState>) -> AppResul
 pub async fn pack_cancel(state: State<'_, AppState>) -> AppResult<()> {
     state.pack.cancel().await;
     Ok(())
+}
+
+#[tauri::command]
+pub async fn launch_game(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    username: Option<String>,
+) -> AppResult<String> {
+    let settings = state.settings();
+    let name = username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("PlomoPlayer");
+    let account = LaunchAccount::offline_fallback(name);
+
+    let progress_handle = app.clone();
+    let state_handle = app.clone();
+    state
+        .launcher
+        .prepare_and_launch(
+            state.paths.clone(),
+            settings.memory_mb,
+            account,
+            move |progress| {
+                let _ = progress_handle.emit(EVENT_LAUNCH_PROGRESS, &progress);
+            },
+            move |ev| {
+                let _ = state_handle.emit(EVENT_LAUNCH_STATE, &ev);
+            },
+        )
+        .await
 }

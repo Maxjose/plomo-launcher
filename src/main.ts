@@ -14,11 +14,15 @@ import {
   type AppInfo,
   type DownloadProgress,
   type Language,
+  type LaunchProgress,
   type PackSnapshot,
   type Settings,
   type VerifyProgress,
   fetchAppInfo,
   fetchSettings,
+  launchGame,
+  listenLaunchProgress,
+  listenLaunchState,
   listenPackProgress,
   listenVerifyProgress,
   openGameFolder,
@@ -37,7 +41,10 @@ interface UiState {
   pack: PackSnapshot;
   downloadProgress: DownloadProgress | null;
   verifyProgress: VerifyProgress | null;
+  launchPhase: "idle" | "preparing" | "running";
+  launchProgress: LaunchProgress | null;
   notice: string | null;
+  noticeIsError: boolean;
   modal: ModalKind;
 }
 
@@ -60,6 +67,10 @@ function escapeHtml(text: string): string {
 }
 
 function computeProgressPercent(state: UiState): number {
+  if (state.launchPhase === "preparing" && state.launchProgress) {
+    return state.launchProgress.percent;
+  }
+  if (state.launchPhase === "running") return 100;
   if (state.pack.state === "installing" && state.downloadProgress) {
     const { completedBytes, totalBytes, completedFiles, totalFiles } = state.downloadProgress;
     if (totalBytes > 0) return Math.min(100, Math.round((completedBytes * 100) / totalBytes));
@@ -77,7 +88,16 @@ function computeStatus(state: UiState): { text: string; isError: boolean } {
   const lang = state.settings.language;
   const p = state.pack;
 
-  if (state.notice) return { text: state.notice, isError: false };
+  if (state.launchPhase === "preparing") {
+    return {
+      text: state.launchProgress?.detail || t(lang, "statusPreparing"),
+      isError: false,
+    };
+  }
+  if (state.launchPhase === "running") {
+    return { text: t(lang, "statusRunning"), isError: false };
+  }
+  if (state.notice) return { text: state.notice, isError: state.noticeIsError };
 
   switch (p.state) {
     case "idle":
@@ -133,6 +153,12 @@ function computeStatus(state: UiState): { text: string; isError: boolean } {
 
 function computePrimaryButton(state: UiState): { label: string; disabled: boolean } {
   const lang = state.settings.language;
+  if (state.launchPhase === "preparing") {
+    return { label: t(lang, "actionPreparing"), disabled: true };
+  }
+  if (state.launchPhase === "running") {
+    return { label: t(lang, "actionRunning"), disabled: true };
+  }
   switch (state.pack.state) {
     case "idle":
     case "checking":
@@ -179,7 +205,10 @@ async function bootstrap(): Promise<void> {
     },
     downloadProgress: null,
     verifyProgress: null,
+    launchPhase: "idle",
+    launchProgress: null,
     notice: null,
+    noticeIsError: false,
     modal: "none",
   };
 
@@ -207,6 +236,47 @@ async function bootstrap(): Promise<void> {
     state.verifyProgress = progress;
     patchProgressDom();
   });
+
+  await listenLaunchProgress((progress) => {
+    state.launchProgress = progress;
+    patchProgressDom();
+  });
+
+  await listenLaunchState((ev) => {
+    if (ev.state === "running") {
+      state.launchPhase = "running";
+      state.notice = null;
+      state.noticeIsError = false;
+    } else if (ev.state === "exited") {
+      state.launchPhase = "idle";
+      state.launchProgress = null;
+      state.notice = ev.error;
+      state.noticeIsError = !!ev.error;
+    } else if (ev.state === "failed") {
+      state.launchPhase = "idle";
+      state.launchProgress = null;
+      state.notice = ev.error;
+      state.noticeIsError = true;
+    }
+    render();
+  });
+
+  const runLaunch = async (): Promise<void> => {
+    state.notice = null;
+    state.noticeIsError = false;
+    state.launchPhase = "preparing";
+    state.launchProgress = { phase: "meta", percent: 2, detail: t(state.settings.language, "statusPreparing") };
+    render();
+    try {
+      await launchGame();
+    } catch (err) {
+      state.launchPhase = "idle";
+      state.launchProgress = null;
+      state.notice = String(err);
+      state.noticeIsError = true;
+      render();
+    }
+  };
 
   const runCheck = async (): Promise<void> => {
     state.notice = null;
@@ -344,7 +414,7 @@ async function bootstrap(): Promise<void> {
       ${state.modal === "settings" ? renderSettingsModal(state) : ""}
     `;
 
-    bindEvents(root, state, updateSettings, runCheck, runInstall, runVerify, render);
+    bindEvents(root, state, updateSettings, runCheck, runInstall, runVerify, runLaunch, render);
   };
 
   document.documentElement.lang = state.settings.language;
@@ -459,6 +529,7 @@ function bindEvents(
   runCheck: () => Promise<void>,
   runInstall: () => Promise<void>,
   runVerify: () => Promise<void>,
+  runLaunch: () => Promise<void>,
   render: () => void,
 ): void {
   root.querySelectorAll<HTMLElement>("[data-action]").forEach((el) => {
@@ -501,8 +572,7 @@ function bindEvents(
           } else if (s === "failed" && !state.pack.canPlayOffline) {
             void runCheck();
           } else if (s === "ready" || (s === "failed" && state.pack.canPlayOffline)) {
-            state.notice = t(state.settings.language, "statusLaunchPhase2");
-            render();
+            void runLaunch();
           }
           break;
         }
