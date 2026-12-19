@@ -1,6 +1,6 @@
 [package]
 name = "plomo-launcher"
-version = "0.1.0"
+version = "2.0.0"
 description = "PLOMO Launcher: descarga, actualiza e inicia el modpack PLOMO"
 authors = ["Maxjose"]
 edition = "2021"

@@ -2,10 +2,10 @@
 # over SSH using the same VPS config (`vps-config.json`).
 #
 # Usage:
-#   .\tools\publish_launcher_v2.ps1 -Repo "Maxjose/plomo-launcher-v2" -Tag "v2.0.0"
-#   .\tools\publish_launcher_v2.ps1 -Repo "Maxjose/plomo-launcher-v2" -DryRun
+#   .\tools\publish_launcher_v2.ps1 -Tag "v2.0.0"
+#   .\tools\publish_launcher_v2.ps1 -DryRun
 param(
-    [string]$Repo = 'Maxjose/plomo-launcher-v2',
+    [string]$Repo = 'Maxjose/plomo-launcher',
     [string]$Tag = '',
     [string]$VpsConfig = 'D:\Proyectos Programados\PLOMO_SCRIPT\LAUNCHER\tools\vps-config.json',
     [switch]$DryRun
